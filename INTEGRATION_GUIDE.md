@@ -224,4 +224,4 @@ utilizationRate?: number; // 67
 
 - **CoinGecko**: Crypto data → https://www.coingecko.com/en/api
 - **Privy**: Wallet auth → https://dashboard.privy.io
-- **OpenAI**: AI agent → https://platform.openai.com
+- **Gemini**: AI agent → https://ai.google.dev

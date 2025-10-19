@@ -1,5 +1,6 @@
 import { Mastra } from "@mastra/core/mastra";
 import { LibSQLStore } from "@mastra/libsql";
+import { getDb } from "@/lib/mongodb";
 import { nosightAgent } from "./agents";
 import { ConsoleLogger, LogLevel } from "@mastra/core/logger";
 import { server } from "./mcp";

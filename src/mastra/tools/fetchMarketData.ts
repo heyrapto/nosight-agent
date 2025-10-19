@@ -50,7 +50,7 @@ export const fetchMarketData = createTool({
   inputSchema: fetchMarketDataInputSchema,
   outputSchema: fetchMarketDataOutputSchema,
   description:
-    "Fetches comprehensive cryptocurrency market data from CoinCap API v3 including current prices, historical data, and technical indicators",
+    "Fetches comprehensive cryptocurrency market data from CoinGecko including current prices, historical data, and derived technical indicators",
   execute: async ({ context }) => {
     const { symbol, days, interval } = context;
 
@@ -76,87 +76,31 @@ export const fetchMarketData = createTool({
         }
       };
 
-      // Get API key from environment (optional for free tier)
-      const apiKey = process.env.COINCAP_API_KEY;
-      console.log("🔑 API Key available:", !!apiKey);
-      const headers: { [key: string]: string } = {
-        "Content-Type": "application/json",
-      };
+      // Resolve CoinGecko coin id via search
+      const searchUrl = `https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(
+        symbol
+      )}`;
+      const searchRes = await fetchWithTimeout(searchUrl, {});
+      if (!searchRes.ok) throw new Error(`Search failed: ${searchRes.status}`);
+      const searchJson = await searchRes.json();
+      const coin = searchJson.coins?.[0];
+      const coinId: string = coin?.id || symbol.toLowerCase();
 
-      if (apiKey) {
-        headers["Authorization"] = `Bearer ${apiKey}`;
-      }
+      // Fetch market data
+      const marketUrl = `https://api.coingecko.com/api/v3/coins/${coinId}?localization=false&tickers=false&community_data=true&developer_data=false&sparkline=false`;
+      const marketRes = await fetchWithTimeout(marketUrl, {});
+      if (!marketRes.ok) throw new Error(`Market fetch failed: ${marketRes.status}`);
+      const market = await marketRes.json();
 
-      // Normalize symbol to CoinCap slug format
-      const symbolSlug = symbol.toLowerCase().replace(/[^a-z0-9-]/g, "");
-      console.log("🔍 Normalized symbol:", symbolSlug);
-
-      // First, try to get the asset by slug (using v2 API which is more reliable)
-      let assetData;
-      try {
-        const assetUrl = `https://api.coincap.io/v2/assets/${symbolSlug}`;
-        console.log("📡 Fetching asset data from:", assetUrl);
-        const assetResponse = await fetchWithTimeout(assetUrl, { headers });
-        console.log("📊 Asset response status:", assetResponse.status);
-
-        if (assetResponse.ok) {
-          const assetResult = await assetResponse.json();
-          console.log(
-            "✅ Asset data received:",
-            JSON.stringify(assetResult, null, 2)
-          );
-          assetData = assetResult.data;
-        } else {
-          console.log("❌ First attempt failed, trying search...");
-          // If slug doesn't work, search by symbol
-          const searchUrl = `https://api.coincap.io/v2/assets?search=${symbol}&limit=1`;
-          console.log("🔍 Searching with URL:", searchUrl);
-          const searchResponse = await fetchWithTimeout(searchUrl, { headers });
-          console.log("🔍 Search response status:", searchResponse.status);
-
-          if (searchResponse.ok) {
-            const searchResult = await searchResponse.json();
-            console.log(
-              "🔍 Search result:",
-              JSON.stringify(searchResult, null, 2)
-            );
-            if (searchResult.data && searchResult.data.length > 0) {
-              assetData = searchResult.data[0];
-            }
-          } else {
-            console.log("❌ Search also failed:", await searchResponse.text());
-          }
-        }
-      } catch (error) {
-        console.error("❌ Error fetching asset data:", error);
-      }
-
-      if (!assetData) {
-        console.log("❌ No asset data found for symbol:", symbol);
-        throw new Error(`Asset '${symbol}' not found`);
-      }
-
-      console.log("✅ Asset data found:", {
-        id: assetData.id,
-        symbol: assetData.symbol,
-        name: assetData.name,
-        priceUsd: assetData.priceUsd,
-      });
-
-      // Get historical data
-      const historyUrl = `https://rest.coincap.io/v3/assets/${assetData.id}/history?interval=${interval === "hourly" ? "h1" : "d1"}&start=${Date.now() - days * 24 * 60 * 60 * 1000}&end=${Date.now()}`;
-      const historyResponse = await fetchWithTimeout(historyUrl, { headers });
-
-      let historical_data: Array<{ timestamp: number; price: number }> = [];
-      if (historyResponse.ok) {
-        const historyResult = await historyResponse.json();
-        historical_data = historyResult.data.map(
-          (point: { time: number; priceUsd: string }) => ({
-            timestamp: point.time,
-            price: parseFloat(point.priceUsd),
-          })
-        );
-      }
+      // Historical data
+      const histInterval = interval === "hourly" ? "hourly" : "daily";
+      const historyUrl = `https://api.coingecko.com/api/v3/coins/${coinId}/market_chart?vs_currency=usd&days=${days}&interval=${histInterval}`;
+      const histRes = await fetchWithTimeout(historyUrl, {});
+      if (!histRes.ok) throw new Error(`History fetch failed: ${histRes.status}`);
+      const hist = await histRes.json();
+      const historical_data: Array<{ timestamp: number; price: number }> = (
+        hist.prices as Array<[number, number]>
+      ).map(([ts, price]) => ({ timestamp: ts, price: Number(price) }));
 
       // Get technical indicators (requires paid tier, so we'll calculate basic ones)
       const technical_indicators = {
@@ -166,34 +110,19 @@ export const fetchMarketData = createTool({
         volatility: 0,
       };
 
-      if (apiKey) {
-        try {
-          // Try to get RSI
-          const rsiUrl = `https://rest.coincap.io/v3/ta/${assetData.id}/rsi/latest`;
-          const rsiResponse = await fetchWithTimeout(rsiUrl, { headers });
-          if (rsiResponse.ok) {
-            const rsiResult = await rsiResponse.json();
-            technical_indicators.rsi = rsiResult.data?.rsi || null;
-          }
-
-          // Try to get SMA
-          const smaUrl = `https://rest.coincap.io/v3/ta/${assetData.id}/sma/latest?period=20`;
-          const smaResponse = await fetchWithTimeout(smaUrl, { headers });
-          if (smaResponse.ok) {
-            const smaResult = await smaResponse.json();
-            technical_indicators.sma_20 = smaResult.data?.sma || null;
-          }
-
-          // Try to get EMA
-          const emaUrl = `https://rest.coincap.io/v3/ta/${assetData.id}/ema/latest?period=20`;
-          const emaResponse = await fetchWithTimeout(emaUrl, { headers });
-          if (emaResponse.ok) {
-            const emaResult = await emaResponse.json();
-            technical_indicators.ema_20 = emaResult.data?.ema || null;
-          }
-        } catch (error) {
-          console.warn("Failed to fetch technical indicators:", error);
+      // Compute simple SMA/EMA locally from historical
+      const closes = historical_data.map((d) => d.price);
+      if (closes.length >= 20) {
+        const smaWindow = closes.slice(-20);
+        technical_indicators.sma_20 =
+          smaWindow.reduce((s, v) => s + v, 0) / smaWindow.length;
+        // EMA 20
+        const k = 2 / (20 + 1);
+        let ema = smaWindow[0];
+        for (let i = 1; i < smaWindow.length; i++) {
+          ema = smaWindow[i] * k + ema * (1 - k);
         }
+        technical_indicators.ema_20 = ema;
       }
 
       // Calculate volatility from historical data
@@ -201,12 +130,11 @@ export const fetchMarketData = createTool({
       technical_indicators.volatility = calculateVolatility(prices);
 
       // Calculate price changes
-      const currentPrice = parseFloat(assetData.priceUsd);
-      const price_change_24h =
-        (parseFloat(assetData.changePercent24Hr) * currentPrice) / 100;
-      const price_change_percentage_24h = parseFloat(
-        assetData.changePercent24Hr
+      const currentPrice = Number(market.market_data?.current_price?.usd ?? 0);
+      const price_change_percentage_24h = Number(
+        market.market_data?.price_change_percentage_24h ?? 0
       );
+      const price_change_24h = (price_change_percentage_24h * currentPrice) / 100;
 
       // Calculate 7d change from historical data
       let price_change_percentage_7d = null;
@@ -219,28 +147,22 @@ export const fetchMarketData = createTool({
       }
 
       const result = {
-        id: assetData.id,
-        symbol: assetData.symbol,
-        name: assetData.name,
+        id: market.id || coinId,
+        symbol: (market.symbol || symbol).toUpperCase(),
+        name: market.name || symbol,
         current_price: currentPrice,
-        market_cap: assetData.marketCapUsd
-          ? parseFloat(assetData.marketCapUsd)
-          : null,
-        total_volume: assetData.volumeUsd24Hr
-          ? parseFloat(assetData.volumeUsd24Hr)
-          : null,
+        market_cap: market.market_data?.market_cap?.usd ?? null,
+        total_volume: market.market_data?.total_volume?.usd ?? null,
         price_change_24h,
         price_change_percentage_24h,
         price_change_percentage_7d,
-        rank: assetData.rank ? parseInt(assetData.rank) : null,
-        supply: assetData.supply ? parseFloat(assetData.supply) : null,
-        max_supply: assetData.maxSupply
-          ? parseFloat(assetData.maxSupply)
-          : null,
+        rank: market.coingecko_rank ?? null,
+        supply: market.market_data?.circulating_supply ?? null,
+        max_supply: market.market_data?.max_supply ?? null,
         historical_data,
         technical_indicators,
         analysis_summary: generateAnalysisSummary({
-          name: assetData.name,
+          name: market.name || symbol,
           current_price: currentPrice,
           price_change_24h,
           price_change_percentage_24h,

@@ -1,20 +1,24 @@
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 
-console.log(
-  "🔑 OpenRouter API Key available:",
-  !!process.env.OPENROUTER_API_KEY
-);
-console.log(
-  "🔑 API Key preview:",
-  process.env.OPENROUTER_API_KEY?.substring(0, 10) + "..."
-);
+console.log("🔑 Google Gemini API Key present:", !!process.env.GOOGLE_GENERATIVE_AI_API_KEY);
 
-// Configure OpenAI provider with OpenRouter
-const openaiProvider = createOpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
-});
+const geminiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 
-// Use gpt-4o-mini - it's fast, cost-effective, and has good streaming support
-// Note: If you experience issues, try switching to "openai/gpt-3.5-turbo" or "anthropic/claude-3-5-haiku"
-export const openaiModel = openaiProvider("openai/gpt-4o-mini");
+let model: ReturnType<ReturnType<typeof createGoogleGenerativeAI>> | ReturnType<ReturnType<typeof createOpenAI>>;
+
+if (geminiKey) {
+  // Configure Gemini provider
+  const google = createGoogleGenerativeAI({ apiKey: geminiKey });
+  // Gemini 1.5 Flash for fast, streaming analysis
+  model = google("models/gemini-1.5-flash");
+} else {
+  // Fallback to Ollama-compatible endpoint (Nosana shared endpoint or local)
+  const baseURL = process.env.OLLAMA_API_URL || "http://localhost:11434/v1";
+  const fallbackModelName = process.env.MODEL_NAME_AT_ENDPOINT || "llama3.2:3b";
+  const ollama = createOpenAI({ baseURL, apiKey: process.env.OLLAMA_API_KEY || "ollama" });
+  model = ollama(fallbackModelName);
+  console.warn("⚠️ Using Ollama fallback model:", fallbackModelName, "at", baseURL);
+}
+
+export const openaiModel = model;

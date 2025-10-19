@@ -35,11 +35,7 @@ export default function RootLayout({
         className={`${sora.variable} ${jetbrainsMono.variable} antialiased`}
       >
         <PrivyProviderWrapper>
-          <CopilotKit
-            publicApiKey="ck_pub_aaf36e66c73bb2a04f2e0300e8c89a49"
-            runtimeUrl="/api/copilotkit"
-            agent="nosightAgent"
-          >
+          <CopilotKit runtimeUrl="/api/copilotkit" agent="nosightAgent">
             {children}
           </CopilotKit>
         </PrivyProviderWrapper>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCoAgent, useCopilotAction } from "@copilotkit/react-core";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AgentState as AgentStateSchema } from "@/mastra/agents";
 import { z } from "zod";
 import { FaCirclePlus } from "react-icons/fa6";
@@ -16,9 +16,10 @@ import LiveAnalysisPanel from "@/components/dashboard/LiveAnalysisPanel";
 import PriceChart from "@/components/dashboard/PriceChart";
 import ExecutiveSummary from "@/components/analysis/ExecutiveSummary";
 import RiskScoreCard from "@/components/analysis/RiskScoreCard";
-import PortfolioDistribution from "@/components/charts/PortfolioDistribution";
-import MarketHeatmap from "@/components/charts/MarketHeatmap";
-import CorrelationMatrix from "@/components/charts/CorrelationMatrix";
+// Optional charts (hidden until real data sources are added)
+// import PortfolioDistribution from "@/components/charts/PortfolioDistribution";
+// import MarketHeatmap from "@/components/charts/MarketHeatmap";
+// import CorrelationMatrix from "@/components/charts/CorrelationMatrix";
 import ExportReport from "@/components/reports/ExportReport";
 import DeepAnalysisMode from "@/components/analysis/DeepAnalysisMode";
 import SmartExplanations from "@/components/analysis/SmartExplanations";
@@ -45,185 +46,120 @@ export default function NosightDashboard() {
     },
   });
 
-  // Mock data (replace with real data from your agent)
-  const marketData: MarketData = {
-    symbol: "NOS",
-    name: "NOS Token",
-    price: 2.45,
-    change24h: 12.5,
-    volume24h: "$2.3M",
-    marketCap: "$45.2M",
-  };
+  const [marketData, setMarketData] = useState<MarketData | null>(null);
+  const [networkStats, setNetworkStats] = useState<NetworkStats | null>(null);
+  const [sentiment, setSentiment] = useState<SentimentData | null>(null);
+  const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
+  const [analyses, setAnalyses] = useState<AnalysisResult[]>([]);
 
-  const networkStats: NetworkStats = {
-    activeNodes: 342,
-    jobsPerDay: "1.2K",
-    utilizationRate: 67,
-  };
+  const assetSymbol = useMemo(() => "nosana", []);
 
-  const sentiment: SentimentData = {
-    score: 0.78,
-    label: "Positive",
-    trend: "up",
-    icon: <FaCirclePlus className="text-green-400" />,
-  };
+  useEffect(() => {
+    let cancelled = false;
 
-  const chartData: ChartDataPoint[] = [
-    { day: "Mon", value: 2.1 },
-    { day: "Tue", value: 2.25 },
-    { day: "Wed", value: 2.35 },
-    { day: "Thu", value: 2.5 },
-    { day: "Fri", value: 2.4 },
-    { day: "Sat", value: 2.55 },
-    { day: "Sun", value: 2.45 },
-  ];
+    async function loadAll() {
+      try {
+        const [mkt, net, sent] = await Promise.all([
+          fetch(`/api/market-stats?symbol=${assetSymbol}`).then((r) => r.json()),
+          fetch(`/api/network-stats`).then((r) => r.json()),
+          fetch(`/api/sentiment?symbol=${assetSymbol}`).then((r) => r.json()),
+        ]);
+        if (!cancelled) {
+          setMarketData(mkt);
+          setNetworkStats(net);
+          setSentiment({
+            ...sent,
+            // render icon client-side
+            icon: <FaCirclePlus className={sent.label === "Negative" ? "text-red-400" : sent.label === "Neutral" ? "text-slate-400" : "text-green-400"} />,
+          });
+        }
 
-  // Portfolio distribution mock data
-  const portfolioData = [
-    { name: "NOS", value: 45000, color: "#14b8a6" },
-    { name: "BTC", value: 30000, color: "#f59e0b" },
-    { name: "ETH", value: 18000, color: "#8b5cf6" },
-    { name: "SOL", value: 12000, color: "#06b6d4" },
-    { name: "Others", value: 8000, color: "#6366f1" },
-  ];
+        const hist = await fetch(`/api/price-history?symbol=${assetSymbol}&days=${timeframe === "1D" ? 1 : timeframe === "7D" ? 7 : 30}`).then((r) => r.json());
+        if (!cancelled) setChartData(hist);
+      } catch (e) {
+        console.error("Failed to load data", e);
+      }
+    }
 
-  // Market heatmap mock data
-  const heatmapData = [
-    { asset: "NOS", change: 12.5, volume: "$2.3M" },
-    { asset: "BTC", change: 3.2, volume: "$45.2B" },
-    { asset: "ETH", change: -1.8, volume: "$22.1B" },
-    { asset: "SOL", change: 8.7, volume: "$3.8B" },
-    { asset: "ADA", change: 5.4, volume: "$890M" },
-    { asset: "AVAX", change: -3.2, volume: "$720M" },
-    { asset: "DOT", change: 2.1, volume: "$450M" },
-    { asset: "MATIC", change: -5.6, volume: "$380M" },
-  ];
+    loadAll();
 
-  // Correlation matrix mock data
-  const correlationAssets = ["NOS", "BTC", "ETH", "SOL"];
-  const correlationMatrix = [
-    [1.0, 0.65, 0.72, 0.58],
-    [0.65, 1.0, 0.89, 0.74],
-    [0.72, 0.89, 1.0, 0.81],
-    [0.58, 0.74, 0.81, 1.0],
-  ];
+    const marketIv = setInterval(async () => {
+      try {
+        const mkt = await fetch(`/api/market-stats?symbol=${assetSymbol}`).then((r) => r.json());
+        if (!cancelled) setMarketData(mkt);
+      } catch {}
+    }, 30_000);
 
-  // Enhanced analysis mock data
-  const enhancedAnalysis: EnhancedAnalysisResult = {
-    id: "enhanced-1",
-    timestamp: Date.now(),
-    query: "Comprehensive NOS Token Analysis",
-    asset: "NOS",
-    timeframe: "7D",
-    executiveSummary: {
-      bullets: [
-        "Strong upward momentum with 12.5% gain in 24h",
-        "Network utilization at healthy 67% with growing node count",
-        "Technical indicators suggest continued bullish trend",
-      ],
-      overallSentiment: "bullish",
-      confidence: 0.82,
-    },
-    riskScore: {
-      buy: 75,
-      sell: 15,
-      hold: 10,
-      recommendation: "buy",
-      reasoning: [
-        "Strong technical momentum",
-        "Increasing network activity",
-        "Positive market sentiment",
-      ],
-    },
-    anomalies: [
-      {
-        date: "2024-01-15",
-        type: "volume_spike",
-        description: "Trading volume increased 340% compared to 7-day average",
-        impact: "high",
-      },
-      {
-        date: "2024-01-14",
-        type: "dev_activity",
-        description:
-          "Major protocol upgrade deployed, enabling new GPU job types",
-        impact: "high",
-      },
-      {
-        date: "2024-01-12",
-        type: "whale_movement",
-        description: "Large wallet accumulated 2.5M NOS tokens",
-        impact: "medium",
-      },
-    ],
-    chartData: {
-      priceVolume: [],
-      volatility: [],
-      marketShare: [],
-      correlation: { assets: [], matrix: [] },
-    },
-    technicalIndicators: {
-      rsi: 68.5,
-      macd: { value: 0.042, signal: 0.035, histogram: 0.007 },
-      bollingerBands: { upper: 2.65, middle: 2.45, lower: 2.25 },
-      movingAverages: {
-        sma20: 2.38,
-        sma50: 2.25,
-        ema12: 2.42,
-        ema26: 2.35,
-      },
-    },
-    signals: [
-      {
-        type: "bullish",
-        title: "Golden Cross Formation",
-        description:
-          "SMA 20 crossed above SMA 50, indicating strong bullish momentum",
-        action: "Consider accumulating on dips",
-        priority: "high",
-      },
-      {
-        type: "bullish",
-        title: "Network Growth Accelerating",
-        description:
-          "Active nodes increased 15% this week, signaling ecosystem expansion",
-        action: "Long-term hold recommended",
-        priority: "medium",
-      },
-      {
-        type: "alert",
-        title: "RSI Approaching Overbought",
-        description: "RSI at 68.5, nearing the 70 overbought threshold",
-        action: "Monitor for potential short-term correction",
-        priority: "medium",
-      },
-    ],
-    status: "complete",
-  };
+    const netIv = setInterval(async () => {
+      try {
+        const net = await fetch(`/api/network-stats`).then((r) => r.json());
+        if (!cancelled) setNetworkStats(net);
+      } catch {}
+    }, 60_000);
 
-  const analyses: AnalysisResult[] = [
-    {
-      id: "analysis-1",
-      timestamp: Date.now(),
-      query: "Analyze NOS token performance and market trends",
-      findings: [
-        "NOS price increased 12.5% in the last 24 hours, outperforming most altcoins",
-        "Network utilization rate is at a healthy 67% with 342 active nodes",
-        "Trading volume surged 340% compared to the 7-day average",
-        "Strong buying pressure detected with RSI at 68.5 (approaching overbought)",
-        "Recent protocol upgrade enabling new GPU job types is driving adoption",
-      ],
-      insight:
-        "Strong fundamentals with increasing network adoption. The combination of technical momentum, growing network activity, and recent infrastructure improvements suggests continued bullish sentiment. However, monitor RSI levels as we approach overbought territory.",
-      status: "complete" as const,
-    },
-  ];
+    const sentIv = setInterval(async () => {
+      try {
+        const sent = await fetch(`/api/sentiment?symbol=${assetSymbol}`).then((r) => r.json());
+        if (!cancelled)
+          setSentiment({
+            ...sent,
+            icon: <FaCirclePlus className={sent.label === "Negative" ? "text-red-400" : sent.label === "Neutral" ? "text-slate-400" : "text-green-400"} />,
+          });
+      } catch {}
+    }, 120_000);
 
-  const handleAnalyze = (query: string) => {
-    setIsAnalyzing(true);
-    console.log("Analyzing:", query);
-    // The CopilotKit agent will handle this
-    setTimeout(() => setIsAnalyzing(false), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(marketIv);
+      clearInterval(netIv);
+      clearInterval(sentIv);
+    };
+  }, [assetSymbol, timeframe]);
+
+  // Additional charts hidden until wired to real endpoints
+
+  const enhancedAnalysis: EnhancedAnalysisResult | undefined = undefined;
+
+  const handleAnalyze = async (query: string) => {
+    try {
+      setIsAnalyzing(true);
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, symbol: assetSymbol, days: timeframe === "1D" ? 1 : timeframe === "7D" ? 7 : 30 }),
+      });
+      const data = await res.json();
+      const analysis: AnalysisResult = {
+        id: `analysis-${Date.now()}`,
+        timestamp: Date.now(),
+        query,
+        findings: data?.analysis?.findings || [],
+        insight: data?.analysis?.insight || "",
+        status: "complete",
+      };
+      setAnalyses((prev) => [...prev, analysis]);
+      // Optionally update market data with agent-enriched data
+      if (data?.market) {
+        setMarketData({
+          symbol: data.market.symbol,
+          name: data.market.name,
+          price: data.market.current_price,
+          change24h: data.market.price_change_percentage_24h ?? 0,
+          volume24h: new Intl.NumberFormat("en-US", { notation: "compact", style: "currency", currency: "USD" }).format(
+            data.market.total_volume || 0
+          ),
+          marketCap: data.market.market_cap
+            ? new Intl.NumberFormat("en-US", { notation: "compact", style: "currency", currency: "USD" }).format(
+                data.market.market_cap
+              )
+            : undefined,
+        });
+      }
+    } catch (e) {
+      console.error("analyze failed", e);
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   useCopilotAction({
@@ -259,9 +195,9 @@ export default function NosightDashboard() {
 
               {/* Stats Cards Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 my-8">
-                <MarketStatsCard data={marketData} />
-                <NetworkStatsCard stats={networkStats} />
-                <SentimentCard sentiment={sentiment} />
+                {marketData && <MarketStatsCard data={marketData} />}
+                {networkStats && <NetworkStatsCard stats={networkStats} />}
+                {sentiment && <SentimentCard sentiment={sentiment} />}
               </div>
             </div>
 
@@ -307,40 +243,30 @@ export default function NosightDashboard() {
               {/* Price Chart */}
               <PriceChart
                 data={chartData}
-                title="NOS Price Chart (7D)"
+                title={`$${marketData?.symbol || "BTC"} Price Chart (${timeframe})`}
                 timeframe={timeframe}
                 onTimeframeChange={setTimeframe}
               />
 
-              {/* Additional Charts Section */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
-                <PortfolioDistribution data={portfolioData} />
-                <MarketHeatmap data={heatmapData} />
-              </div>
-
-              {/* Correlation Matrix */}
-              <div className="mt-8">
-                <CorrelationMatrix
-                  assets={correlationAssets}
-                  matrix={correlationMatrix}
-                />
-              </div>
+              {/* Additional charts disabled (no mock data) */}
             </div>
 
-            {/* Portfolio Section */}
-            <div id="portfolio" className="scroll-mt-8">
-              <div className="mb-8 mt-12">
-                <h2 className="text-3xl font-bold gradient-text neon-glow-sm mb-2">
-                  Portfolio
-                </h2>
-                <p className="text-slate-400">
-                  Track your crypto holdings and performance
-                </p>
-              </div>
+            {/* Portfolio section disabled (awaiting real portfolio data) */}
+            {marketData && (
+              <div id="portfolio" className="scroll-mt-8">
+                <div className="mb-8 mt-12">
+                  <h2 className="text-3xl font-bold gradient-text neon-glow-sm mb-2">
+                    Portfolio
+                  </h2>
+                  <p className="text-slate-400">
+                    Track your crypto holdings and performance
+                  </p>
+                </div>
 
-              {/* Deep Analysis Mode */}
-              <DeepAnalysisMode asset={marketData.symbol} />
-            </div>
+                {/* Deep Analysis Mode */}
+                <DeepAnalysisMode asset={marketData.symbol} />
+              </div>
+            )}
 
             {/* Questions Section (Placeholder) */}
             <div id="questions" className="scroll-mt-8">

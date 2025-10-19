@@ -5,6 +5,7 @@ import { openaiModel } from "@/mastra/models/openaiModel";
 import { LibSQLStore } from "@mastra/libsql";
 import { z } from "zod";
 import { Memory } from "@mastra/memory";
+import { getDb } from "@/lib/mongodb";
 
 export const AgentState = z.object({
   crypto_analyses: z.array(z.string()).default([]),
