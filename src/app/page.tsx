@@ -22,6 +22,10 @@ import CorrelationMatrix from "@/components/charts/CorrelationMatrix";
 import ExportReport from "@/components/reports/ExportReport";
 import DeepAnalysisMode from "@/components/analysis/DeepAnalysisMode";
 import SmartExplanations from "@/components/analysis/SmartExplanations";
+import { useMarketData } from "@/hooks/useMarketData";
+import { useNetworkStats } from "@/hooks/useNetworkStats";
+import { useSentiment } from "@/hooks/useSentiment";
+import { usePriceHistory } from "@/hooks/usePriceHistory";
 import type {
   MarketData,
   NetworkStats,
@@ -45,38 +49,64 @@ export default function NosightDashboard() {
     },
   });
 
-  // Mock data (replace with real data from your agent)
-  const marketData: MarketData = {
+  // Fetch real data using hooks
+  const { data: marketDataList, loading: marketLoading } = useMarketData([
+    "nosana",
+    "bitcoin",
+    "solana",
+  ]);
+  const { stats: networkStatsData, loading: networkLoading } = useNetworkStats();
+  const { sentiment: sentimentData, loading: sentimentLoading } = useSentiment("nosana");
+  
+  // Convert timeframe to days
+  const timeframeToDays = { "1D": "1", "7D": "7", "30D": "30" } as const;
+  const { data: priceHistoryData, loading: priceLoading } = usePriceHistory(
+    "nosana",
+    timeframeToDays[timeframe] as "1" | "7" | "30"
+  );
+
+  // Use real data or fallback to default values
+  const marketData: MarketData = marketDataList?.[0] || {
     symbol: "NOS",
-    name: "NOS Token",
-    price: 2.45,
-    change24h: 12.5,
-    volume24h: "$2.3M",
-    marketCap: "$45.2M",
+    name: "Nosana",
+    price: 0,
+    change24h: 0,
+    volume24h: "$0",
+    marketCap: "$0",
   };
 
-  const networkStats: NetworkStats = {
-    activeNodes: 342,
-    jobsPerDay: "1.2K",
-    utilizationRate: 67,
+  const networkStats: NetworkStats = networkStatsData || {
+    activeNodes: 0,
+    jobsPerDay: "0",
+    utilizationRate: 0,
   };
 
-  const sentiment: SentimentData = {
-    score: 0.78,
-    label: "Positive",
-    trend: "up",
-    icon: <FaCirclePlus className="text-green-400" />,
-  };
+  const sentiment: SentimentData = sentimentData
+    ? {
+        score: sentimentData.score,
+        label: sentimentData.label,
+        trend: sentimentData.trend,
+        icon: <FaCirclePlus className="text-green-400" />,
+      }
+    : {
+        score: 0,
+        label: "Loading...",
+        trend: "neutral",
+        icon: <FaCirclePlus className="text-gray-400" />,
+      };
 
-  const chartData: ChartDataPoint[] = [
-    { day: "Mon", value: 2.1 },
-    { day: "Tue", value: 2.25 },
-    { day: "Wed", value: 2.35 },
-    { day: "Thu", value: 2.5 },
-    { day: "Fri", value: 2.4 },
-    { day: "Sat", value: 2.55 },
-    { day: "Sun", value: 2.45 },
-  ];
+  // Use real price history data or fallback
+  const chartData: ChartDataPoint[] = priceHistoryData.length > 0
+    ? priceHistoryData
+    : [
+        { day: "Mon", value: 2.1 },
+        { day: "Tue", value: 2.25 },
+        { day: "Wed", value: 2.35 },
+        { day: "Thu", value: 2.5 },
+        { day: "Fri", value: 2.4 },
+        { day: "Sat", value: 2.55 },
+        { day: "Sun", value: 2.45 },
+      ];
 
   // Portfolio distribution mock data
   const portfolioData = [
@@ -259,9 +289,32 @@ export default function NosightDashboard() {
 
               {/* Stats Cards Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 my-8">
-                <MarketStatsCard data={marketData} />
-                <NetworkStatsCard stats={networkStats} />
-                <SentimentCard sentiment={sentiment} />
+                {marketLoading ? (
+                  <div className="glass-dark card-glow rounded-xl p-6 animate-pulse">
+                    <div className="h-4 bg-slate-700 rounded w-1/2 mb-4"></div>
+                    <div className="h-8 bg-slate-700 rounded w-3/4"></div>
+                  </div>
+                ) : (
+                  <MarketStatsCard data={marketData} />
+                )}
+                
+                {networkLoading ? (
+                  <div className="glass-dark card-glow rounded-xl p-6 animate-pulse">
+                    <div className="h-4 bg-slate-700 rounded w-1/2 mb-4"></div>
+                    <div className="h-8 bg-slate-700 rounded w-3/4"></div>
+                  </div>
+                ) : (
+                  <NetworkStatsCard stats={networkStats} />
+                )}
+                
+                {sentimentLoading ? (
+                  <div className="glass-dark card-glow rounded-xl p-6 animate-pulse">
+                    <div className="h-4 bg-slate-700 rounded w-1/2 mb-4"></div>
+                    <div className="h-8 bg-slate-700 rounded w-3/4"></div>
+                  </div>
+                ) : (
+                  <SentimentCard sentiment={sentiment} />
+                )}
               </div>
             </div>
 
@@ -305,12 +358,19 @@ export default function NosightDashboard() {
               </div>
 
               {/* Price Chart */}
-              <PriceChart
-                data={chartData}
-                title="NOS Price Chart (7D)"
-                timeframe={timeframe}
-                onTimeframeChange={setTimeframe}
-              />
+              {priceLoading ? (
+                <div className="glass-dark card-glow rounded-xl p-6 animate-pulse">
+                  <div className="h-4 bg-slate-700 rounded w-1/3 mb-4"></div>
+                  <div className="h-80 bg-slate-700 rounded"></div>
+                </div>
+              ) : (
+                <PriceChart
+                  data={chartData}
+                  title={`NOS Price Chart (${timeframe})`}
+                  timeframe={timeframe}
+                  onTimeframeChange={setTimeframe}
+                />
+              )}
 
               {/* Additional Charts Section */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">

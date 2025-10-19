@@ -1,5 +1,4 @@
 import { Mastra } from "@mastra/core/mastra";
-import { LibSQLStore } from "@mastra/libsql";
 import { nosightAgent } from "./agents";
 import { ConsoleLogger, LogLevel } from "@mastra/core/logger";
 import { server } from "./mcp";
@@ -13,9 +12,6 @@ export const mastra = new Mastra({
   mcpServers: {
     server,
   },
-  storage: new LibSQLStore({
-    url: ":memory:",
-  }),
   logger: new ConsoleLogger({
     level: LOG_LEVEL,
   }),
