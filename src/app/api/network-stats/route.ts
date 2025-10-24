@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { Connection, clusterApiUrl } from "@solana/web3.js";
-import { getDatabase, collections } from "@/lib/mongodb";
-import { NetworkStatsDocument } from "@/lib/mongodb-schemas";
+import { connectToDatabase, NetworkStats } from "@/lib/mongodb";
 
 const CACHE_DURATION = 60000; // 60 seconds
 
@@ -9,23 +8,16 @@ export async function GET() {
   try {
     console.log("📡 Fetching network stats...");
 
-    const db = await getDatabase();
-    const networkStatsCollection = db.collection<NetworkStatsDocument>(
-      collections.networkStats
-    );
+    // Connect to database
+    await connectToDatabase();
 
     // Check cache first
-    const cachedStats = await networkStatsCollection.findOne(
-      {
-        network: "solana",
-        timestamp: {
-          $gte: new Date(Date.now() - CACHE_DURATION),
-        },
+    const cachedStats = await NetworkStats.findOne({
+      network: "solana",
+      timestamp: {
+        $gte: new Date(Date.now() - CACHE_DURATION),
       },
-      {
-        sort: { timestamp: -1 },
-      }
-    );
+    }).sort({ timestamp: -1 });
 
     if (cachedStats) {
       console.log("✅ Using cached network stats");
@@ -70,18 +62,17 @@ export async function GET() {
       100
     );
 
-    const networkStats: NetworkStatsDocument = {
+    const networkStats = new NetworkStats({
       network: "solana",
-      activeNodes,
-      jobsPerDay: estimatedJobsPerDay,
-      utilizationRate,
-      tps,
+      activeNodes: activeNodes,
+      jobsPerDay: averageJobsPerDay,
+      utilizationRate: utilizationRate,
+      tps: tps,
       timestamp: new Date(),
-      createdAt: new Date(),
-    };
+    });
 
     // Save to database
-    await networkStatsCollection.insertOne(networkStats);
+    await networkStats.save();
 
     console.log("✅ Fetched fresh network stats:", {
       activeNodes,

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDatabase, collections } from "@/lib/mongodb";
-import { MarketDataDocument } from "@/lib/mongodb-schemas";
+import { connectToDatabase, MarketData } from "@/lib/mongodb";
 
 const COINGECKO_API = "https://api.coingecko.com/api/v3";
 const CACHE_DURATION = 30000; // 30 seconds
@@ -37,10 +36,8 @@ export async function GET(req: NextRequest) {
 
     console.log("📊 Fetching market data for:", assetList);
 
-    const db = await getDatabase();
-    const marketDataCollection = db.collection<MarketDataDocument>(
-      collections.marketData
-    );
+    // Connect to the database
+    await connectToDatabase();
 
     const marketData = [];
 
@@ -48,17 +45,12 @@ export async function GET(req: NextRequest) {
       const assetIdTrimmed = assetId.trim().toLowerCase();
 
       // Check cache first
-      const cachedData = await marketDataCollection.findOne(
-        {
-          asset: assetIdTrimmed,
-          timestamp: {
-            $gte: new Date(Date.now() - CACHE_DURATION),
-          },
+      const cachedData = await MarketData.findOne({
+        asset: assetIdTrimmed,
+        timestamp: {
+          $gte: new Date(Date.now() - CACHE_DURATION),
         },
-        {
-          sort: { timestamp: -1 },
-        }
-      );
+      }).sort({ timestamp: -1 });
 
       if (cachedData) {
         console.log(`✅ Using cached data for ${assetIdTrimmed}`);
@@ -78,7 +70,7 @@ export async function GET(req: NextRequest) {
         const coinData = await fetchCoinGeckoData(assetIdTrimmed);
 
         if (coinData) {
-          const marketDataDoc: MarketDataDocument = {
+          const marketDataDoc = new MarketData({
             asset: assetIdTrimmed,
             symbol: coinData.symbol.toUpperCase(),
             name: coinData.name,
@@ -90,10 +82,10 @@ export async function GET(req: NextRequest) {
             timestamp: new Date(),
             source: "coingecko",
             createdAt: new Date(),
-          };
+          });
 
           // Save to database
-          await marketDataCollection.insertOne(marketDataDoc);
+          await marketDataDoc.save();
 
           marketData.push({
             symbol: marketDataDoc.symbol,

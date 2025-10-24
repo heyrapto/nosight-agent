@@ -1,42 +1,68 @@
-import { MongoClient, Db } from "mongodb";
+import mongoose from 'mongoose';
 
 if (!process.env.MONGODB_URI) {
   throw new Error('Invalid/Missing environment variable: "MONGODB_URI"');
 }
 
 const uri = process.env.MONGODB_URI;
-const options = {};
 
-let client: MongoClient;
-let clientPromise: Promise<MongoClient>;
+let cachedConnection: typeof mongoose | null = null;
 
-if (process.env.NODE_ENV === "development") {
-  // In development mode, use a global variable so that the value
-  // is preserved across module reloads caused by HMR (Hot Module Replacement).
-  const globalWithMongo = global as typeof globalThis & {
-    _mongoClientPromise?: Promise<MongoClient>;
-  };
-
-  if (!globalWithMongo._mongoClientPromise) {
-    client = new MongoClient(uri, options);
-    globalWithMongo._mongoClientPromise = client.connect();
+export async function connectToDatabase() {
+  if (cachedConnection) {
+    return cachedConnection;
   }
-  clientPromise = globalWithMongo._mongoClientPromise;
-} else {
-  // In production mode, it's best to not use a global variable.
-  client = new MongoClient(uri, options);
-  clientPromise = client.connect();
+
+  try {
+    const connection = await mongoose.connect(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 5,
+      ssl: true,
+      retryWrites: true,
+    });
+
+    cachedConnection = connection;
+    return connection;
+  } catch (error) {
+    console.error('MongoDB connection error:', error);
+    throw error;
+  }
 }
 
-// Export a module-scoped MongoClient promise. By doing this in a
-// separate module, the client can be shared across functions.
-export default clientPromise;
+// Define schemas
+const marketDataSchema = new mongoose.Schema({
+  asset: String,
+  symbol: String,
+  name: String,
+  price: Number,
+  marketCap: Number,
+  volume24h: Number,
+  change24h: Number,
+  change7d: Number,
+  timestamp: Date,
+  source: String,
+  createdAt: Date
+}, { collection: 'market_data' });
 
-// Helper function to get database
-export async function getDatabase(dbName: string = "nosight"): Promise<Db> {
-  const client = await clientPromise;
-  return client.db(dbName);
-}
+const sentimentSchema = new mongoose.Schema({
+  symbol: String,
+  score: Number,
+  timestamp: Date,
+}, { collection: 'sentiments' });
+
+const networkStatsSchema = new mongoose.Schema({
+  network: String,
+  activeNodes: Number,
+  jobsPerDay: Number,
+  utilizationRate: Number,
+  tps: Number,
+  timestamp: Date
+}, { collection: 'network_stats' });
+
+// Create models
+export const MarketData = mongoose.models.MarketData || mongoose.model('MarketData', marketDataSchema);
+export const Sentiment = mongoose.models.Sentiment || mongoose.model('Sentiment', sentimentSchema);
+export const NetworkStats = mongoose.models.NetworkStats || mongoose.model('NetworkStats', networkStatsSchema);
 
 // Collections
 export const collections = {
