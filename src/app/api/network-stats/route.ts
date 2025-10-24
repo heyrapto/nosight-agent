@@ -65,7 +65,7 @@ export async function GET() {
     const networkStats = new NetworkStats({
       network: "solana",
       activeNodes: activeNodes,
-      jobsPerDay: averageJobsPerDay,
+      jobsPerDay: estimatedJobsPerDay,
       utilizationRate: utilizationRate,
       tps: tps,
       timestamp: new Date(),
