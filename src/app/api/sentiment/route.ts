@@ -77,66 +77,94 @@ export async function GET(req: NextRequest) {
 
     console.log("😊 Fetching sentiment for:", asset);
 
-    const db = await getDatabase();
-    const sentimentCollection = db.collection<SentimentDocument>(
-      collections.sentiments
-    );
+    let dbAvailable = true;
+    let sentimentCollection;
 
-    // Check cache first
-    const cachedSentiment = await sentimentCollection.findOne(
-      {
-        asset: asset.toLowerCase(),
-        timestamp: {
-          $gte: new Date(Date.now() - CACHE_DURATION),
-        },
-      },
-      {
-        sort: { timestamp: -1 },
+    // Try to connect to database
+    try {
+      const db = await getDatabase();
+      sentimentCollection = db.collection<SentimentDocument>(
+        collections.sentiments
+      );
+    } catch (dbError) {
+      console.warn("⚠️ MongoDB unavailable, using API only:", dbError);
+      dbAvailable = false;
+    }
+
+    // Check cache first if DB is available
+    if (dbAvailable && sentimentCollection) {
+      try {
+        const cachedSentiment = await sentimentCollection.findOne(
+          {
+            asset: asset.toLowerCase(),
+            timestamp: {
+              $gte: new Date(Date.now() - CACHE_DURATION),
+            },
+          },
+          {
+            sort: { timestamp: -1 },
+          }
+        );
+
+        if (cachedSentiment) {
+          console.log("✅ Using cached sentiment data");
+          return NextResponse.json({
+            success: true,
+            data: {
+              score: cachedSentiment.score,
+              label: cachedSentiment.label,
+              trend: cachedSentiment.trend,
+              sources: cachedSentiment.sources,
+            },
+            timestamp: cachedSentiment.timestamp.toISOString(),
+          });
+        }
+      } catch (cacheError) {
+        console.warn("⚠️ Cache check failed:", cacheError);
+        // Continue to fetch from API
       }
-    );
-
-    if (cachedSentiment) {
-      console.log("✅ Using cached sentiment data");
-      return NextResponse.json({
-        success: true,
-        data: {
-          score: cachedSentiment.score,
-          label: cachedSentiment.label,
-          trend: cachedSentiment.trend,
-          sources: cachedSentiment.sources,
-        },
-        timestamp: cachedSentiment.timestamp.toISOString(),
-      });
     }
 
     // Fetch fresh sentiment data
-    const sentimentData = await fetchSentimentFromCoinGecko(asset.toLowerCase());
+    try {
+      const sentimentData = await fetchSentimentFromCoinGecko(asset.toLowerCase());
 
-    const sentimentDoc: SentimentDocument = {
-      asset: asset.toLowerCase(),
-      score: sentimentData.score,
-      label: sentimentData.label,
-      trend: sentimentData.trend,
-      sources: sentimentData.sources,
-      timestamp: new Date(),
-      createdAt: new Date(),
-    };
+      const sentimentDoc: SentimentDocument = {
+        asset: asset.toLowerCase(),
+        score: sentimentData.score,
+        label: sentimentData.label,
+        trend: sentimentData.trend,
+        sources: sentimentData.sources,
+        timestamp: new Date(),
+        createdAt: new Date(),
+      };
 
-    // Save to database
-    await sentimentCollection.insertOne(sentimentDoc);
+      // Try to save to database if available
+      if (dbAvailable && sentimentCollection) {
+        try {
+          await sentimentCollection.insertOne(sentimentDoc);
+        } catch (saveError) {
+          console.warn("⚠️ Failed to cache sentiment data:", saveError);
+          // Continue anyway since we have the data
+        }
+      }
 
-    console.log("✅ Fetched fresh sentiment data:", sentimentData);
+      console.log("✅ Fetched fresh sentiment data:", sentimentData);
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        score: sentimentDoc.score,
-        label: sentimentDoc.label,
-        trend: sentimentDoc.trend,
-        sources: sentimentDoc.sources,
-      },
-      timestamp: new Date().toISOString(),
-    });
+      return NextResponse.json({
+        success: true,
+        data: {
+          score: sentimentDoc.score,
+          label: sentimentDoc.label,
+          trend: sentimentDoc.trend,
+          sources: sentimentDoc.sources,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (apiError) {
+      console.error("❌ Error fetching sentiment from API:", apiError);
+      throw apiError; // Let outer catch handle it
+    }
   } catch (error) {
     console.error("❌ Error in sentiment API:", error);
     
