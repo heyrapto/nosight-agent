@@ -5,6 +5,17 @@ import { MarketDataDocument } from "@/lib/mongodb-schemas";
 const COINGECKO_API = "https://api.coingecko.com/api/v3";
 const CACHE_DURATION = 30000; // 30 seconds
 
+// In-memory cache fallback when MongoDB is unavailable
+type FormattedMarketData = {
+  symbol: string;
+  name: string;
+  price: number;
+  change24h: number;
+  volume24h: string;
+  marketCap: string;
+};
+const memoryCache = new Map<string, { timestamp: number; data: FormattedMarketData }>();
+
 // Helper to fetch from CoinGecko
 async function fetchCoinGeckoData(coinId: string) {
   try {
@@ -36,41 +47,58 @@ export async function GET(req: NextRequest) {
     const assetList = assets.split(",");
 
     console.log("📊 Fetching market data for:", assetList);
-
-    const db = await getDatabase();
-    const marketDataCollection = db.collection<MarketDataDocument>(
-      collections.marketData
-    );
+    
+    // Try to connect to DB, but fall back to in-memory cache on failure
+    let marketDataCollection: import("mongodb").Collection<MarketDataDocument> | null = null;
+    try {
+      const db = await getDatabase();
+      marketDataCollection = db.collection<MarketDataDocument>(collections.marketData);
+    } catch (dbError) {
+      console.warn("⚠️ MongoDB unavailable, using in-memory cache only:", dbError);
+    }
 
     const marketData = [];
 
     for (const assetId of assetList) {
       const assetIdTrimmed = assetId.trim().toLowerCase();
 
-      // Check cache first
-      const cachedData = await marketDataCollection.findOne(
-        {
-          asset: assetIdTrimmed,
-          timestamp: {
-            $gte: new Date(Date.now() - CACHE_DURATION),
-          },
-        },
-        {
-          sort: { timestamp: -1 },
-        }
-      );
+      // Check cache first (DB cache if available, else in-memory cache)
+      if (marketDataCollection) {
+        try {
+          const cachedData = await marketDataCollection.findOne(
+            {
+              asset: assetIdTrimmed,
+              timestamp: {
+                $gte: new Date(Date.now() - CACHE_DURATION),
+              },
+            },
+            {
+              sort: { timestamp: -1 },
+            }
+          );
 
-      if (cachedData) {
-        console.log(`✅ Using cached data for ${assetIdTrimmed}`);
-        marketData.push({
-          symbol: cachedData.symbol,
-          name: cachedData.name,
-          price: cachedData.price,
-          change24h: cachedData.change24h || 0,
-          volume24h: formatNumber(cachedData.volume24h || 0),
-          marketCap: formatNumber(cachedData.marketCap || 0),
-        });
-        continue;
+          if (cachedData) {
+            console.log(`✅ Using cached data (DB) for ${assetIdTrimmed}`);
+            marketData.push({
+              symbol: cachedData.symbol,
+              name: cachedData.name,
+              price: cachedData.price,
+              change24h: cachedData.change24h || 0,
+              volume24h: formatNumber(cachedData.volume24h || 0),
+              marketCap: formatNumber(cachedData.marketCap || 0),
+            });
+            continue;
+          }
+        } catch (cacheErr) {
+          console.warn(`⚠️ DB cache check failed for ${assetIdTrimmed}:`, cacheErr);
+        }
+      } else {
+        const inMem = memoryCache.get(assetIdTrimmed);
+        if (inMem && Date.now() - inMem.timestamp <= CACHE_DURATION) {
+          console.log(`✅ Using cached data (memory) for ${assetIdTrimmed}`);
+          marketData.push(inMem.data);
+          continue;
+        }
       }
 
       // Fetch fresh data
@@ -92,17 +120,33 @@ export async function GET(req: NextRequest) {
             createdAt: new Date(),
           };
 
-          // Save to database
-          await marketDataCollection.insertOne(marketDataDoc);
-
-          marketData.push({
+          const formatted: FormattedMarketData = {
             symbol: marketDataDoc.symbol,
             name: marketDataDoc.name,
             price: marketDataDoc.price,
             change24h: marketDataDoc.change24h || 0,
             volume24h: formatNumber(marketDataDoc.volume24h || 0),
             marketCap: formatNumber(marketDataDoc.marketCap || 0),
-          });
+          };
+
+          // Save to database if available; otherwise update in-memory cache
+          if (marketDataCollection) {
+            try {
+              await marketDataCollection.insertOne(marketDataDoc);
+            } catch (insertErr) {
+              console.warn(
+                `⚠️ Failed to insert market data for ${assetIdTrimmed} into DB:`,
+                insertErr
+              );
+            }
+          } else {
+            memoryCache.set(assetIdTrimmed, {
+              timestamp: Date.now(),
+              data: formatted,
+            });
+          }
+
+          marketData.push(formatted);
 
           console.log(`✅ Fetched fresh data for ${assetIdTrimmed}`);
         }
